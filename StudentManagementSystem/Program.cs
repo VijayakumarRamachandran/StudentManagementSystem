@@ -1,22 +1,34 @@
-﻿using System;
-using System.ComponentModel.DataAnnotations.Schema;
+using System;
 using System.Data;
-using System.Dynamic;
-using Microsoft.VisualBasic;
-// unused imports, but can be needed in other machines
-
+using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 internal class Program
 {
-    // Database connection string
-    private static readonly string connectionString = "Data Source=localhost,51609;Initial Catalog=StudentManagementSystem;Integrated Security=True;Encrypt=False";
+    private readonly IConfiguration _configuration;
+    private readonly ILogger<Program> _logger;
+    private static readonly string connectionString;
 
-    // Main function that serves as the entry point of the program.
-    // It displays a menu of options to the user and performs the corresponding actions based on the user's choice.
-    private static void Main()
+    public Program(IConfiguration configuration, ILogger<Program> logger)
     {
+        _configuration = configuration;
+        _logger = logger;
+        connectionString = _configuration.GetConnectionString("DefaultConnection");
+    }
 
+    private static async Task Main(string[] args)
+    {
+        var configuration = new ConfigurationBuilder().AddJsonFile("appsettings.json").Build();
+        // Passing in a logger instance could be improved further.
+        ILogger<Program> logger = null; // TODO(modernize): Consider using a dependency injection framework for logger.
+        Program program = new Program(configuration, logger);
+        await program.Run();
+    }
+
+    private async Task Run()
+    {
         char choice;
         do
         {
@@ -43,308 +55,335 @@ internal class Program
             switch (choice)
             {
                 case '1':
-                    CreateStudent();
+                    await CreateStudent();
                     break;
                 case '2':
-                    ShowStudents();
+                    await ShowStudents();
                     break;
                 case '3':
-                    SearchStudent();
+                    await SearchStudent();
                     break;
                 case '4':
-                    UpdateStudent();
+                    await UpdateStudent();
                     break;
                 case '5':
-                    DeleteStudent();
+                    await DeleteStudent();
                     break;
                 case '6':
-                    AddCourseToStudent();
+                    await AddCourseToStudent();
                     break;
                 case '7':
-                    InsertMarksAndCalculateGPA();
+                    await InsertMarksAndCalculateGPA();
                     break;
                 case '8':
-                    ShowAvailableCoursesAndInsertNewCourses();
+                    await ShowAvailableCoursesAndInsertNewCourses();
                     break;
                 case '9':
-                    ShowAvailableDepartmentsAndInsertNewDepartments();
+                    await ShowAvailableDepartmentsAndInsertNewDepartments();
                     break;
                 case '0':
                     Console.WriteLine("Exiting. Thank you!");
                     break;
-                default:                                         // recheck
+                default:
                     Console.WriteLine("Invalid choice. Please try again.");
                     break;
             }
         } while (choice != '0');
     }
 
-
-    // Creates a new student record in the database.
-    // Prompts the user to enter the student's ID, first name, last name, date of birth, and department ID.
-    // Inserts the student record into the 'Student' table in the database.
-    // Returns void.
-    private static void CreateStudent()
+    private static async Task CreateStudent()
     {
         Console.WriteLine("\nCreating a new student...");
         Console.Write("Enter ID: ");
-        int StudentID = int.Parse(Console.ReadLine());
-        Console.Write("Enter First Name: ");
-        string firstName = Console.ReadLine();
-        Console.Write("Enter Last Name: ");
-        string lastName = Console.ReadLine();
-        Console.Write("Enter Date of Birth (yyyy-MM-dd): ");
-        string dateOfBirth = Console.ReadLine();
-        Console.Write("Enter Department ID: ");
-        int departmentID = int.Parse(Console.ReadLine());
-
-        using (SqlConnection connection = new(connectionString))
+        if (!int.TryParse(Console.ReadLine(), out int studentID))
         {
-            connection.Open();
+            Console.WriteLine("Invalid ID format.");
+            return;
+        }
+
+        Console.Write("Enter First Name: ");
+        string firstName = Console.ReadLine() ?? string.Empty;
+        Console.Write("Enter Last Name: ");
+        string lastName = Console.ReadLine() ?? string.Empty;
+        Console.Write("Enter Date of Birth (yyyy-MM-dd): ");
+        string dateOfBirth = Console.ReadLine() ?? string.Empty;
+        Console.Write("Enter Department ID: ");
+        if (!int.TryParse(Console.ReadLine(), out int departmentID))
+        {
+            Console.WriteLine("Invalid Department ID format.");
+            return;
+        }
+
+        try
+        {
+            using SqlConnection connection = new(connectionString);
+            await connection.OpenAsync();
 
             using SqlCommand cmd = new("INSERT INTO Student (StudentID, FirstName, LastName, DateOfBirth, DepartmentID) VALUES (@StudentID ,@FirstName, @LastName, @DateOfBirth, @DepartmentID)", connection);
-            cmd.Parameters.AddWithValue("@StudentID", StudentID);
-            cmd.Parameters.AddWithValue("@FirstName", firstName);
-            cmd.Parameters.AddWithValue("@LastName", lastName);
-            cmd.Parameters.AddWithValue("@DateOfBirth", dateOfBirth);
-            cmd.Parameters.AddWithValue("@DepartmentID", departmentID);
+            cmd.Parameters.Add("@StudentID", SqlDbType.Int).Value = studentID;
+            cmd.Parameters.Add("@FirstName", SqlDbType.NVarChar).Value = firstName;
+            cmd.Parameters.Add("@LastName", SqlDbType.NVarChar).Value = lastName;
+            cmd.Parameters.Add("@DateOfBirth", SqlDbType.Date).Value = DateTime.Parse(dateOfBirth);
+            cmd.Parameters.Add("@DepartmentID", SqlDbType.Int).Value = departmentID;
 
-            int rowsAffected = cmd.ExecuteNonQuery();
-            if (rowsAffected > 0)
-            {
-                Console.WriteLine("Student created successfully.");
-            }
-            else
-            {
-                Console.WriteLine("Failed to create the student.");
-            }
+            int rowsAffected = await cmd.ExecuteNonQueryAsync();
+            Console.WriteLine(rowsAffected > 0 ? "Student created successfully." : "Failed to create the student.");
+        }
+        catch (Exception ex)
+        {
+            // Consider logging the error here
+            Console.WriteLine($"Error occurred: {ex.Message}");
         }
 
         Console.WriteLine("Press any key to continue...");
         Console.ReadKey();
     }
 
-
-    // Shows the list of students by retrieving the student data from the database.
-    private static void ShowStudents()
+    private static async Task ShowStudents()
     {
         Console.WriteLine("\nReading students...");
-        using (SqlConnection connection = new(connectionString))
+        try
         {
-            connection.Open();
+            using SqlConnection connection = new(connectionString);
+            await connection.OpenAsync();
             using SqlCommand cmd = new("SELECT StudentID, FirstName, LastName, DateOfBirth, DepartmentID FROM Student", connection);
-            using SqlDataReader reader = cmd.ExecuteReader();
-            while (reader.Read())
+            using SqlDataReader reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
             {
-                int studentID = reader.GetInt32(0);
-                string firstName = reader.GetString(1);
-                string lastName = reader.GetString(2);
-                DateTime dateOfBirth = reader.GetDateTime(3);
-                int departmentID = reader.GetInt32(4);
-
-                Console.WriteLine($"Student ID: {studentID}");
-                Console.WriteLine($"Name: {firstName} {lastName}");
-                Console.WriteLine($"Date of Birth: {dateOfBirth:dd-MM-yyyy}"); // Formatting the date
-                Console.WriteLine($"Department ID: {departmentID}");
+                Console.WriteLine($"Student ID: {reader.GetInt32(0)}");
+                Console.WriteLine($"Name: {reader.GetString(1)} {reader.GetString(2)}");
+                Console.WriteLine($"Date of Birth: {reader.GetDateTime(3):dd-MM-yyyy}");
+                Console.WriteLine($"Department ID: {reader.GetInt32(4)}");
                 Console.WriteLine("----------------------------");
             }
         }
+        catch (Exception ex)
+        {
+            // Consider logging the error here
+            Console.WriteLine($"Error occurred: {ex.Message}");
+        }
+
         Console.WriteLine("Press any key to continue...");
         Console.ReadKey();
     }
 
-
-    // Updates a student's information in the database.
-    // 
-    // Parameters:
-    //   None
-    //
-    // Returns:
-    //   None
-    private static void UpdateStudent()
+    private static async Task UpdateStudent()
     {
         Console.WriteLine("\nUpdating a student...");
         Console.Write("Enter Student ID to update: ");
-        int studentID = int.Parse(Console.ReadLine());
+        if (!int.TryParse(Console.ReadLine(), out int studentID))
+        {
+            Console.WriteLine("Invalid ID format.");
+            return;
+        }
 
         Console.Write("Enter new First Name: ");
-        string firstName = Console.ReadLine();
+        string firstName = Console.ReadLine() ?? string.Empty;
         Console.Write("Enter new Last Name: ");
-        string lastName = Console.ReadLine();
+        string lastName = Console.ReadLine() ?? string.Empty;
         Console.Write("Enter new Date of Birth (yyyy-MM-dd): ");
-        string dateOfBirth = Console.ReadLine();
+        string dateOfBirth = Console.ReadLine() ?? string.Empty;
         Console.Write("Enter new Department ID: ");
-        int departmentID = int.Parse(Console.ReadLine());
-
-        using (SqlConnection connection = new(connectionString))
+        if (!int.TryParse(Console.ReadLine(), out int departmentID))
         {
-            connection.Open();
-            using SqlCommand cmd = new("UPDATE Student SET FirstName = @FirstName, LastName = @LastName, DateOfBirth = @DateOfBirth, DepartmentID = @DepartmentID WHERE StudentID = @StudentID", connection);
-            cmd.Parameters.AddWithValue("@StudentID", studentID);
-            cmd.Parameters.AddWithValue("@FirstName", firstName);
-            cmd.Parameters.AddWithValue("@LastName", lastName);
-            cmd.Parameters.AddWithValue("@DateOfBirth", dateOfBirth);
-            cmd.Parameters.AddWithValue("@DepartmentID", departmentID);
+            Console.WriteLine("Invalid Department ID format.");
+            return;
+        }
 
-            int rowsAffected = cmd.ExecuteNonQuery();
-            if (rowsAffected > 0)
-            {
-                Console.WriteLine("Student updated successfully.");
-            }
-            else
-            {
-                Console.WriteLine("No student found with the provided ID.");
-            }
+        try
+        {
+            using SqlConnection connection = new(connectionString);
+            await connection.OpenAsync();
+            using SqlCommand cmd = new("UPDATE Student SET FirstName = @FirstName, LastName = @LastName, DateOfBirth = @DateOfBirth, DepartmentID = @DepartmentID WHERE StudentID = @StudentID", connection);
+            cmd.Parameters.Add("@StudentID", SqlDbType.Int).Value = studentID;
+            cmd.Parameters.Add("@FirstName", SqlDbType.NVarChar).Value = firstName;
+            cmd.Parameters.Add("@LastName", SqlDbType.NVarChar).Value = lastName;
+            cmd.Parameters.Add("@DateOfBirth", SqlDbType.Date).Value = DateTime.Parse(dateOfBirth);
+            cmd.Parameters.Add("@DepartmentID", SqlDbType.Int).Value = departmentID;
+
+            int rowsAffected = await cmd.ExecuteNonQueryAsync();
+            Console.WriteLine(rowsAffected > 0 ? "Student updated successfully." : "No student found with the provided ID.");
+        }
+        catch (Exception ex)
+        {
+            // Consider logging the error here
+            Console.WriteLine($"Error occurred: {ex.Message}");
         }
 
         Console.WriteLine("Press any key to continue...");
         Console.ReadKey();
     }
 
-
-    // Deletes a student from the database based on the provided Student ID.
-    private static void DeleteStudent()
+    private static async Task DeleteStudent()
     {
         Console.WriteLine("\nDeleting a student...");
         Console.Write("Enter Student ID to delete: ");
-        int studentID = int.Parse(Console.ReadLine());
-
-        using (SqlConnection connection = new(connectionString))
+        if (!int.TryParse(Console.ReadLine(), out int studentID))
         {
-            connection.Open();
-            using SqlCommand cmd = new("DELETE FROM Student WHERE StudentID = @StudentID", connection);
-            cmd.Parameters.AddWithValue("@StudentID", studentID);
+            Console.WriteLine("Invalid ID format.");
+            return;
+        }
 
-            int rowsAffected = cmd.ExecuteNonQuery();
-            if (rowsAffected > 0)
-            {
-                Console.WriteLine("Student deleted successfully.");
-            }
-            else
-            {
-                Console.WriteLine("No student found with the provided ID.");
-            }
+        try
+        {
+            using SqlConnection connection = new(connectionString);
+            await connection.OpenAsync();
+            using SqlCommand cmd = new("DELETE FROM Student WHERE StudentID = @StudentID", connection);
+            cmd.Parameters.Add("@StudentID", SqlDbType.Int).Value = studentID;
+
+            int rowsAffected = await cmd.ExecuteNonQueryAsync();
+            Console.WriteLine(rowsAffected > 0 ? "Student deleted successfully." : "No student found with the provided ID.");
+        }
+        catch (Exception ex)
+        {
+            // Consider logging the error here
+            Console.WriteLine($"Error occurred: {ex.Message}");
         }
 
         Console.WriteLine("Press any key to continue...");
         Console.ReadKey();
     }
 
-
-    // Adds a course to a student.
-    private static void AddCourseToStudent()
+    private static async Task AddCourseToStudent()
     {
         Console.WriteLine("\nAdding a course to a student...");
         Console.Write("Enter Student ID: ");
-        int studentID = int.Parse(Console.ReadLine());
+        if (!int.TryParse(Console.ReadLine(), out int studentID))
+        {
+            Console.WriteLine("Invalid ID format.");
+            return;
+        }
 
         // Display available courses
-        using (SqlConnection connection = new(connectionString))
+        try
         {
-            connection.Open();
+            using SqlConnection connection = new(connectionString);
+            await connection.OpenAsync();
             using SqlCommand cmd = new("SELECT CourseID, CourseName FROM Course", connection);
-            using SqlDataReader reader = cmd.ExecuteReader();
+            using SqlDataReader reader = await cmd.ExecuteReaderAsync();
             Console.WriteLine("Available Courses:");
-            while (reader.Read())
+            while (await reader.ReadAsync())
             {
-                int availableCourseID = reader.GetInt32(0);
-                string courseName = reader.GetString(1);
-                Console.WriteLine($"{availableCourseID}: {courseName}");
+                Console.WriteLine($"{reader.GetInt32(0)}: {reader.GetString(1)}");
             }
+        }
+        catch (Exception ex)
+        {
+            // Consider logging the error here
+            Console.WriteLine($"Error occurred: {ex.Message}");
         }
 
         Console.Write("Enter Course ID to add to the student: ");
-        int selectedCourseID = int.Parse(Console.ReadLine());
-
-        // Check if the student and course exist
-        bool studentExists = CheckIfStudentExists(studentID);
-        bool courseExists = CheckIfCourseExists(selectedCourseID);
-
-        if (studentExists && courseExists)
+        if (!int.TryParse(Console.ReadLine(), out int selectedCourseID))
         {
-            // Insert the enrollment record, omitting the EnrollmentID
-            using SqlConnection connection = new(connectionString);
-            connection.Open();
-            using SqlCommand cmd = new("INSERT INTO Enrollment (StudentID, CourseID) VALUES (@StudentID, @CourseID)", connection);
-            cmd.Parameters.AddWithValue("@StudentID", studentID);
-            cmd.Parameters.AddWithValue("@CourseID", selectedCourseID);
+            Console.WriteLine("Invalid Course ID format.");
+            return;
+        }
 
-            int rowsAffected = cmd.ExecuteNonQuery();
-            if (rowsAffected > 0)
+        try
+        {
+            bool studentExists = await CheckIfStudentExists(studentID);
+            bool courseExists = await CheckIfCourseExists(selectedCourseID);
+
+            if (studentExists && courseExists)
             {
-                Console.WriteLine("Course added to the student successfully.");
+                using SqlConnection connection = new(connectionString);
+                await connection.OpenAsync();
+                using SqlCommand cmd = new("INSERT INTO Enrollment (StudentID, CourseID) VALUES (@StudentID, @CourseID)", connection);
+                cmd.Parameters.Add("@StudentID", SqlDbType.Int).Value = studentID;
+                cmd.Parameters.Add("@CourseID", SqlDbType.Int).Value = selectedCourseID;
+
+                int rowsAffected = await cmd.ExecuteNonQueryAsync();
+                Console.WriteLine(rowsAffected > 0 ? "Course added to the student successfully." : "Failed to add the course to the student.");
             }
             else
             {
-                Console.WriteLine("Failed to add the course to the student.");
+                Console.WriteLine("Student or course not found. Please check the IDs.");
             }
         }
-        else
+        catch (Exception ex)
         {
-            Console.WriteLine("Student or course not found. Please check the IDs.");
+            // Consider logging the error here
+            Console.WriteLine($"Error occurred: {ex.Message}");
         }
 
         Console.WriteLine("Press any key to continue...");
         Console.ReadKey();
     }
 
-
-    // Checks if a student with the given student ID exists in the database.
-    // 
-    // Parameters:
-    //   studentID: The ID of the student to check.
-    //
-    // Returns:
-    //   A boolean value indicating whether the student exists or not.
-    private static bool CheckIfStudentExists(int studentID)
+    private static async Task<bool> CheckIfStudentExists(int studentID)
     {
-        using SqlConnection connection = new(connectionString);
-        connection.Open();
-        using SqlCommand cmd = new("SELECT COUNT(*) FROM Student WHERE StudentID = @StudentID", connection);
-        cmd.Parameters.AddWithValue("@StudentID", studentID);
+        try
+        {
+            using SqlConnection connection = new(connectionString);
+            await connection.OpenAsync();
+            using SqlCommand cmd = new("SELECT COUNT(*) FROM Student WHERE StudentID = @StudentID", connection);
+            cmd.Parameters.Add("@StudentID", SqlDbType.Int).Value = studentID;
 
-        int count = (int)cmd.ExecuteScalar();
-        return count > 0;
+            return ((int)await cmd.ExecuteScalarAsync()) > 0;
+        }
+        catch (Exception ex)
+        {
+            // Consider logging the error here
+            Console.WriteLine($"Error checking student existence: {ex.Message}");
+            return false;
+        }
     }
 
-    // Checks if a course with the given courseID exists in the database.
-    private static bool CheckIfCourseExists(int courseID)
+    private static async Task<bool> CheckIfCourseExists(int courseID)
     {
-        using SqlConnection connection = new(connectionString);
-        connection.Open();
-        using SqlCommand cmd = new("SELECT COUNT(*) FROM Course WHERE CourseID = @CourseID", connection);
-        cmd.Parameters.AddWithValue("@CourseID", courseID);
+        try
+        {
+            using SqlConnection connection = new(connectionString);
+            await connection.OpenAsync();
+            using SqlCommand cmd = new("SELECT COUNT(*) FROM Course WHERE CourseID = @CourseID", connection);
+            cmd.Parameters.Add("@CourseID", SqlDbType.Int).Value = courseID;
 
-        int count = (int)cmd.ExecuteScalar();
-        return count > 0;
+            return ((int)await cmd.ExecuteScalarAsync()) > 0;
+        }
+        catch (Exception ex)
+        {
+            // Consider logging the error here
+            Console.WriteLine($"Error checking course existence: {ex.Message}");
+            return false;
+        }
     }
 
-
-
-    // Inserts marks for a student in a course and calculates the GPA.
-    private static void InsertMarksAndCalculateGPA()
+    private static async Task InsertMarksAndCalculateGPA()
     {
         Console.WriteLine("\nInserting Marks and Calculating GPA...");
         Console.Write("Enter Student ID: ");
-        int studentID = int.Parse(Console.ReadLine());
-        Console.Write("Enter Course ID: ");
-        int courseID = int.Parse(Console.ReadLine());
-        Console.Write("Enter Marks: ");
-        decimal marks = decimal.Parse(Console.ReadLine());
-
-        using (SqlConnection connection = new(connectionString))
+        if (!int.TryParse(Console.ReadLine(), out int studentID))
         {
-            connection.Open();
+            Console.WriteLine("Invalid Student ID format.");
+            return;
+        }
+        Console.Write("Enter Course ID: ");
+        if (!int.TryParse(Console.ReadLine(), out int courseID))
+        {
+            Console.WriteLine("Invalid Course ID format.");
+            return;
+        }
+        Console.Write("Enter Marks: ");
+        if (!decimal.TryParse(Console.ReadLine(), out decimal marks))
+        {
+            Console.WriteLine("Invalid Marks format.");
+            return;
+        }
+
+        try
+        {
+            using SqlConnection connection = new(connectionString);
+            await connection.OpenAsync();
             using SqlCommand cmd = new("UPDATE Enrollment SET Grade = @Marks WHERE StudentID = @StudentID AND CourseID = @CourseID", connection);
-            cmd.Parameters.AddWithValue("@StudentID", studentID);
-            cmd.Parameters.AddWithValue("@CourseID", courseID);
-            cmd.Parameters.AddWithValue("@Marks", marks);
+            cmd.Parameters.Add("@StudentID", SqlDbType.Int).Value = studentID;
+            cmd.Parameters.Add("@CourseID", SqlDbType.Int).Value = courseID;
+            cmd.Parameters.Add("@Marks", SqlDbType.Decimal).Value = marks;
 
-            int rowsAffected = cmd.ExecuteNonQuery();
-
+            int rowsAffected = await cmd.ExecuteNonQueryAsync();
             if (rowsAffected > 0)
             {
-                CalculateAndSetGPA(connection, studentID, courseID); // Pass both StudentID and CourseID
+                await CalculateAndSetGPA(connection, studentID, courseID);
                 Console.WriteLine("Marks inserted and GPA calculated successfully.");
             }
             else
@@ -352,18 +391,17 @@ internal class Program
                 Console.WriteLine("No matching student or course found.");
             }
         }
+        catch (Exception ex)
+        {
+            // Consider logging the error here
+            Console.WriteLine($"Error occurred: {ex.Message}");
+        }
 
         Console.WriteLine("Press any key to continue...");
         Console.ReadKey();
     }
 
-    // CalculateAndSetGPA calculates the GPA for a student in a specific course and updates the Grade field in the Enrollment table accordingly.
-    //
-    // Parameters:
-    //   connection: The SqlConnection object representing the connection to the database.
-    //   studentID: The ID of the student whose GPA is to be calculated.
-    //   courseID: The ID of the course for which the GPA is to be calculated.
-    private static void CalculateAndSetGPA(SqlConnection connection, int studentID, int courseID)
+    private static async Task CalculateAndSetGPA(SqlConnection connection, int studentID, int courseID)
     {
         using SqlCommand cmd = new("UPDATE Enrollment SET Grade = " +
             "CASE " +
@@ -375,71 +413,71 @@ internal class Program
             "ELSE 0.0 " +
             "END " +
             "WHERE StudentID = @StudentID AND CourseID = @CourseID", connection);
-        cmd.Parameters.AddWithValue("@StudentID", studentID);
-        cmd.Parameters.AddWithValue("@CourseID", courseID); // Add the CourseID parameter
-        cmd.ExecuteNonQuery();
+        cmd.Parameters.Add("@StudentID", SqlDbType.Int).Value = studentID;
+        cmd.Parameters.Add("@CourseID", SqlDbType.Int).Value = courseID;
+        await cmd.ExecuteNonQueryAsync();
     }
 
-
-    // write a function to show student information including course and GPA
-    // take input of student id to search a singe student in this function
-    // Searches for a student based on their ID and displays their information.
-    private static void SearchStudent()
+    private static async Task SearchStudent()
     {
         Console.WriteLine("Enter Student ID to search for: ");
-        int studentID = int.Parse(Console.ReadLine());
-
-        using SqlConnection connection = new(connectionString);
-        connection.Open();
-        using (SqlCommand cmd = new(
-            "SELECT Student.StudentID, Student.FirstName, Student.LastName, " +
-            "Enrollment.CourseID, Course.CourseName, Enrollment.Grade " +
-            "FROM Student " +
-            "JOIN Enrollment ON Student.StudentID = Enrollment.StudentID " +
-            "JOIN Course ON Enrollment.CourseID = Course.CourseID " +
-            "WHERE Student.StudentID = @StudentID", connection))
+        if (!int.TryParse(Console.ReadLine(), out int studentID))
         {
-            cmd.Parameters.AddWithValue("@StudentID", studentID);
+            Console.WriteLine("Invalid Student ID format.");
+            return;
+        }
 
-            using SqlDataReader reader = cmd.ExecuteReader();
-            while (reader.Read())
+        try
+        {
+            using SqlConnection connection = new(connectionString);
+            await connection.OpenAsync();
+            using SqlCommand cmd = new("SELECT Student.StudentID, Student.FirstName, Student.LastName, Enrollment.CourseID, Course.CourseName, Enrollment.Grade " +
+                                         "FROM Student " +
+                                         "JOIN Enrollment ON Student.StudentID = Enrollment.StudentID " +
+                                         "JOIN Course ON Enrollment.CourseID = Course.CourseID " +
+                                         "WHERE Student.StudentID = @StudentID", connection);
+            cmd.Parameters.Add("@StudentID", SqlDbType.Int).Value = studentID;
+
+            using SqlDataReader reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
             {
-                int studentIdResult = reader.GetInt32(0);
-                string firstName = reader.GetString(1);
-                string lastName = reader.GetString(2);
-                int courseId = reader.GetInt32(3);
-                string courseName = reader.GetString(4);
-                decimal grade = reader.GetDecimal(5);
-
                 Console.WriteLine("Student Information:");
-                Console.WriteLine($"Student ID: {studentIdResult}");
-                Console.WriteLine($"Name: {firstName} {lastName}");
-                Console.WriteLine($"Course ID: {courseId}");
-                Console.WriteLine($"Course Name: {courseName}");
-                Console.WriteLine($"Grade: {grade}");
+                Console.WriteLine($"Student ID: {reader.GetInt32(0)}");
+                Console.WriteLine($"Name: {reader.GetString(1)} {reader.GetString(2)}");
+                Console.WriteLine($"Course ID: {reader.GetInt32(3)}");
+                Console.WriteLine($"Course Name: {reader.GetString(4)}");
+                Console.WriteLine($"Grade: {reader.GetDecimal(5)}");
                 Console.WriteLine("----------------------------");
             }
+        }
+        catch (Exception ex)
+        {
+            // Consider logging the error here
+            Console.WriteLine($"Error occurred: {ex.Message}");
         }
 
         Console.WriteLine("Press any key to continue...");
         Console.ReadKey();
     }
 
-    // write a function to to show available courses and insert new courses
-    private static void ShowAvailableCoursesAndInsertNewCourses()
+    private static async Task ShowAvailableCoursesAndInsertNewCourses()
     {
         Console.WriteLine("Available Courses:");
-        using (SqlConnection connection = new(connectionString))
+        try
         {
-            connection.Open();
+            using SqlConnection connection = new(connectionString);
+            await connection.OpenAsync();
             using SqlCommand cmd = new("SELECT CourseID, CourseName FROM Course", connection);
-            using SqlDataReader reader = cmd.ExecuteReader();
-            while (reader.Read())
+            using SqlDataReader reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
             {
-                int availableCourseID = reader.GetInt32(0);
-                string courseName = reader.GetString(1);
-                Console.WriteLine($"{availableCourseID}: {courseName}");
+                Console.WriteLine($"{reader.GetInt32(0)}: {reader.GetString(1)}");
             }
+        }
+        catch (Exception ex)
+        {
+            // Consider logging the error here
+            Console.WriteLine($"Error occurred: {ex.Message}");
         }
 
         Console.WriteLine("\nOptions:");
@@ -452,10 +490,9 @@ internal class Program
         switch (choice)
         {
             case '1':
-                InsertNewCourse();
+                await InsertNewCourse();
                 break;
             case '0':
-                // Return to the main menu
                 break;
             default:
                 Console.WriteLine("\nInvalid choice. Press any key to continue...");
@@ -464,79 +501,79 @@ internal class Program
         }
     }
 
-    // InsertNewCourse is a private static void function that inserts a new course into the database.
-    // It prompts the user to enter the course ID, course name, and department ID.
-    // Then, it establishes a connection to the database using the provided connection string.
-    // It creates a new SQL command to insert the course into the "Course" table, with the provided parameters.
-    // It executes the command and checks the number of rows affected.
-    // If the insertion is successful, it prints a success message.
-    // Otherwise, it prints a failure message.
-    // Finally, it prompts the user to press any key to continue.
-    private static void InsertNewCourse()
+    private static async Task InsertNewCourse()
     {
         Console.WriteLine("\nInserting a New Course...");
         Console.Write("Enter Course ID: ");
-        int courseID = int.Parse(Console.ReadLine());
-        Console.Write("Enter Course Name: ");
-        string courseName = Console.ReadLine();
-        Console.Write("Enter Department ID: ");
-        int departmentID = int.Parse(Console.ReadLine());
-
-        using (SqlConnection connection = new(connectionString))
+        if (!int.TryParse(Console.ReadLine(), out int courseID))
         {
-            connection.Open();
-            using SqlCommand cmd = new("INSERT INTO Course (CourseID, CourseName, DepartmentID) VALUES (@CourseID, @CourseName, @DepartmentID)", connection);
-            cmd.Parameters.AddWithValue("@CourseID", courseID);
-            cmd.Parameters.AddWithValue("@CourseName", courseName);
-            cmd.Parameters.AddWithValue("@DepartmentID", departmentID);
+            Console.WriteLine("Invalid Course ID format.");
+            return;
+        }
+        Console.Write("Enter Course Name: ");
+        string courseName = Console.ReadLine() ?? string.Empty;
+        Console.Write("Enter Department ID: ");
+        if (!int.TryParse(Console.ReadLine(), out int departmentID))
+        {
+            Console.WriteLine("Invalid Department ID format.");
+            return;
+        }
 
-            int rowsAffected = cmd.ExecuteNonQuery();
-            if (rowsAffected > 0)
-            {
-                Console.WriteLine("New course inserted successfully.");
-            }
-            else
-            {
-                Console.WriteLine("Failed to insert the course.");
-            }
+        try
+        {
+            using SqlConnection connection = new(connectionString);
+            await connection.OpenAsync();
+            using SqlCommand cmd = new("INSERT INTO Course (CourseID, CourseName, DepartmentID) VALUES (@CourseID, @CourseName, @DepartmentID)", connection);
+            cmd.Parameters.Add("@CourseID", SqlDbType.Int).Value = courseID;
+            cmd.Parameters.Add("@CourseName", SqlDbType.NVarChar).Value = courseName;
+            cmd.Parameters.Add("@DepartmentID", SqlDbType.Int).Value = departmentID;
+
+            int rowsAffected = await cmd.ExecuteNonQueryAsync();
+            Console.WriteLine(rowsAffected > 0 ? "New course inserted successfully." : "Failed to insert the course.");
+        }
+        catch (Exception ex)
+        {
+            // Consider logging the error here
+            Console.WriteLine($"Error occurred: {ex.Message}");
         }
 
         Console.WriteLine("Press any key to continue...");
         Console.ReadKey();
     }
 
-
-    // Show the available departments and insert new departments.
-    private static void ShowAvailableDepartmentsAndInsertNewDepartments()
+    private static async Task ShowAvailableDepartmentsAndInsertNewDepartments()
     {
         Console.WriteLine("Available Departments:");
-        using (SqlConnection connection = new(connectionString))
+        try
         {
-            connection.Open();
+            using SqlConnection connection = new(connectionString);
+            await connection.OpenAsync();
             using SqlCommand cmd = new("SELECT DepartmentID, DepartmentName FROM Department", connection);
-            using SqlDataReader reader = cmd.ExecuteReader();
-            while (reader.Read())
+            using SqlDataReader reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
             {
-                int availableDepartmentID = reader.GetInt32(0);
-                string departmentName = reader.GetString(1);
-                Console.WriteLine($"{availableDepartmentID}: {departmentName}");
+                Console.WriteLine($"{reader.GetInt32(0)}: {reader.GetString(1)}");
             }
+        }
+        catch (Exception ex)
+        {
+            // Consider logging the error here
+            Console.WriteLine($"Error occurred: {ex.Message}");
         }
 
         Console.WriteLine("\nOptions:");
         Console.WriteLine("1. Insert New Department");
         Console.WriteLine("0. Return to Main Menu");
-        Console.WriteLine("-------------------------------");
+
         Console.Write("Enter your choice: ");
         char choice = Console.ReadKey().KeyChar;
 
         switch (choice)
         {
             case '1':
-                InsertNewDepartment();
+                await InsertNewDepartment();
                 break;
             case '0':
-                // Return to the main menu
                 break;
             default:
                 Console.WriteLine("Invalid choice. Please try again.");
@@ -544,39 +581,36 @@ internal class Program
         }
     }
 
-
-
-    // Inserts a new department into the database.
-    private static void InsertNewDepartment()
+    private static async Task InsertNewDepartment()
     {
         Console.WriteLine("\nInserting a New Department...");
         Console.Write("Enter Department ID: ");
-        int departmentID = int.Parse(Console.ReadLine());
-        Console.Write("Enter Department Name: ");
-        string departmentName = Console.ReadLine();
-
-        using (SqlConnection connection = new(connectionString))
+        if (!int.TryParse(Console.ReadLine(), out int departmentID))
         {
-            connection.Open();
-            using SqlCommand cmd = new("INSERT INTO Department (DepartmentID, DepartmentName) VALUES (@DepartmentID, @DepartmentName)", connection);
-            cmd.Parameters.AddWithValue("@DepartmentID", departmentID);
-            cmd.Parameters.AddWithValue("@DepartmentName", departmentName);
+            Console.WriteLine("Invalid Department ID format.");
+            return;
+        }
+        Console.Write("Enter Department Name: ");
+        string departmentName = Console.ReadLine() ?? string.Empty;
 
-            int rowsAffected = cmd.ExecuteNonQuery();
-            if (rowsAffected > 0)
-            {
-                Console.WriteLine("New department inserted successfully.");
-            }
-            else
-            {
-                Console.WriteLine("Failed to insert the department.");
-            }
+        try
+        {
+            using SqlConnection connection = new(connectionString);
+            await connection.OpenAsync();
+            using SqlCommand cmd = new("INSERT INTO Department (DepartmentID, DepartmentName) VALUES (@DepartmentID, @DepartmentName)", connection);
+            cmd.Parameters.Add("@DepartmentID", SqlDbType.Int).Value = departmentID;
+            cmd.Parameters.Add("@DepartmentName", SqlDbType.NVarChar).Value = departmentName;
+
+            int rowsAffected = await cmd.ExecuteNonQueryAsync();
+            Console.WriteLine(rowsAffected > 0 ? "New department inserted successfully." : "Failed to insert the department.");
+        }
+        catch (Exception ex)
+        {
+            // Consider logging the error here
+            Console.WriteLine($"Error occurred: {ex.Message}");
         }
 
         Console.WriteLine("Press any key to continue...");
         Console.ReadKey();
     }
-
-    // // //
-}// End of Class "Program"
- // // //
+}
